@@ -1,0 +1,28 @@
+name: Build HandTracking
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: jakzo/SlzMods
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Port to Patch 6
+        run: |
+          cd projects/Bonelab/HandTracking
+          for f in src/*.cs; do
+            sed -i -E 's/\bSLZ\./Il2CppSLZ./g; s/\bTMPro\b/Il2CppTMPro/g' "$f"
+            sed -i '0,/^using /s//using Il2Cpp;\nusing /' "$f"
+          done
+      - name: Build
+        run: >
+          dotnet build projects/Bonelab/HandTracking/BonelabHandTracking.csproj
+          -t:Build -p:Patch=6 -p:MelonLoader=6 -p:Configuration=Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HandTracking-dll
+          path: projects/Bonelab/HandTracking/bin/**/*.dll
+          if-no-files-found: error
