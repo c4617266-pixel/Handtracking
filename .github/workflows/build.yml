@@ -1,4 +1,4 @@
-name: Build HandTracking
+name: Build HandProbe
 on: [push, workflow_dispatch]
 jobs:
   build:
@@ -10,68 +10,67 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Port to Patch 6
+      - name: Write test mod
         run: |
-          cd projects/Bonelab/HandTracking
-          for f in src/*.cs; do
-            sed -i -E 's/^(#(el)?if .*)\bPATCH5\b/\1(PATCH5 || PATCH6)/' "$f"
-            sed -i -E 's/\bSLZ\./Il2CppSLZ./g; s/\bTMPro\b/Il2CppTMPro/g' "$f"
-            sed -i '0,/^using /s//using Il2Cpp;\nusing /' "$f"
-          done
-      - name: Safe mode
-        shell: python
-        run: |
-          base = "projects/Bonelab/HandTracking/src/"
-          def edit(name, old, new):
-              text = open(base + name, encoding="utf-8-sig").read()
-              assert old in text, "not found in " + name
-              open(base + name, "w", encoding="utf-8").write(text.replace(old, new, 1))
-          edit("Mod.cs", "public class Mod : MelonMod {\n", """public class Mod : MelonMod {
-            [System.Runtime.InteropServices.DllImport("OVRPlugin")]
-            private static extern int ovrp_GetHandTrackingEnabled(ref int enabled);
-            private bool _ready;
-            private long _nextCheck;
-          """)
-          edit("Mod.cs", "MarrowGame.xr == null)\n      return;\n", """MarrowGame.xr == null)
-                return;
+          mkdir probe
+          cat > probe/HandProbe.cs <<'END'
+          using System;
+          using System.Runtime.InteropServices;
+          using MelonLoader;
 
-              if (!_ready) {
-                if (System.Environment.TickCount64 < _nextCheck)
-                  return;
-                if (_nextCheck == 0)
-                  LoggerInstance.Msg("Safe mode: waiting for hand tracking");
-                _nextCheck = System.Environment.TickCount64 + 2000;
-                int enabled = 0;
-                if (ovrp_GetHandTrackingEnabled(ref enabled) != 0 || enabled == 0)
-                  return;
-                LoggerInstance.Msg("Hand tracking available, starting up");
-                HarmonyInstance.PatchAll(typeof(Mod).Assembly);
-                _ready = true;
+          [assembly: MelonInfo(typeof(HandProbe.Main), "HandProbe", "0.1.0", "me")]
+          [assembly: MelonGame("Stress Level Zero", "BONELAB")]
+
+          namespace HandProbe
+          {
+              public class Main : MelonMod
+              {
+                  // Meta's native VR plugin. Returns 0 on success.
+                  [DllImport("OVRPlugin", CallingConvention = CallingConvention.Cdecl)]
+                  private static extern int ovrp_GetHandTrackingEnabled(ref int enabled);
+
+                  private long _next;
+                  private string _last = "";
+                  private bool _stopped;
+
+                  public override void OnUpdate()
+                  {
+                      if (_stopped || Environment.TickCount64 < _next) return;
+                      _next = Environment.TickCount64 + 2000; // check every 2 seconds
+
+                      try
+                      {
+                          int enabled = 0;
+                          int result = ovrp_GetHandTrackingEnabled(ref enabled);
+                          string status = $"result={result}, handTracking={enabled != 0}";
+                          if (status != _last) LoggerInstance.Msg(_last = status);
+                      }
+                      catch (Exception e)
+                      {
+                          LoggerInstance.Error("Can't reach hand tracking: " + e.Message);
+                          _stopped = true;
+                      }
+                  }
               }
-          """)
-          with open(base + "SafeMode.cs", "w", encoding="utf-8") as f:
-              f.write("[assembly: MelonLoader.HarmonyDontPatchAll]\n")
+          }
+          END
+          cat > probe/HandProbe.csproj <<'END'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net6.0</TargetFramework></PropertyGroup>
+            <ItemGroup>
+              <Reference Include="MelonLoader">
+                <HintPath>MELON</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          END
+          sed -i "s|MELON|$(find $PWD/references -name MelonLoader.dll | grep ML6 | head -1)|" probe/HandProbe.csproj
       - name: Build
-        shell: python
         run: |
-          import re, subprocess, sys
-          cmd = ["dotnet", "build", "projects/Bonelab/HandTracking/BonelabHandTracking.csproj",
-                 "-t:Build", "-p:Patch=6", "-p:MelonLoader=6", "-p:Configuration=Release"]
-          for attempt in range(4):
-              r = subprocess.run(cmd, capture_output=True, text=True)
-              print(r.stdout, flush=True)
-              found = set(re.findall(r"^\s*(.+?\.cs)\((\d+),(\d+)\): error CS1620: .*'ref'", r.stdout, re.M))
-              if r.returncode == 0 or not found:
-                  sys.exit(r.returncode)
-              for path, line, col in sorted(found, key=lambda e: (e[0], int(e[1]), int(e[2])), reverse=True):
-                  rows = open(path, encoding="utf-8-sig").read().split("\n")
-                  i, c = int(line) - 1, int(col) - 1
-                  rows[i] = rows[i][:c] + "ref " + rows[i][c:]
-                  print("Added ref:", path, line, rows[i].strip())
-                  open(path, "w", encoding="utf-8").write("\n".join(rows))
-          sys.exit(1)
+          rm -f Directory.Build.*
+          dotnet build probe/HandProbe.csproj -c Release
       - uses: actions/upload-artifact@v4
         with:
-          name: HandTracking-dll
-          path: projects/Bonelab/HandTracking/bin/**/*.dll
+          name: HandProbe-dll
+          path: probe/bin/Release/net6.0/HandProbe.dll
           if-no-files-found: error
