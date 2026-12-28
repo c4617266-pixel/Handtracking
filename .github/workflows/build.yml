@@ -19,9 +19,24 @@ jobs:
             sed -i '0,/^using /s//using Il2Cpp;\nusing /' "$f"
           done
       - name: Build
-        run: >
-          dotnet build projects/Bonelab/HandTracking/BonelabHandTracking.csproj
-          -t:Build -p:Patch=6 -p:MelonLoader=6 -p:Configuration=Release
+        shell: python
+        run: |
+          import re, subprocess, sys
+          cmd = ["dotnet", "build", "projects/Bonelab/HandTracking/BonelabHandTracking.csproj",
+                 "-t:Build", "-p:Patch=6", "-p:MelonLoader=6", "-p:Configuration=Release"]
+          for attempt in range(4):
+              r = subprocess.run(cmd, capture_output=True, text=True)
+              print(r.stdout, flush=True)
+              found = set(re.findall(r"^\s*(.+?\.cs)\((\d+),(\d+)\): error CS1620: .*'ref'", r.stdout, re.M))
+              if r.returncode == 0 or not found:
+                  sys.exit(r.returncode)
+              for path, line, col in sorted(found, key=lambda e: (e[0], int(e[1]), int(e[2])), reverse=True):
+                  rows = open(path, encoding="utf-8-sig").read().split("\n")
+                  i, c = int(line) - 1, int(col) - 1
+                  rows[i] = rows[i][:c] + "ref " + rows[i][c:]
+                  print("Added ref:", path, line, rows[i].strip())
+                  open(path, "w", encoding="utf-8").write("\n".join(rows))
+          sys.exit(1)
       - uses: actions/upload-artifact@v4
         with:
           name: HandTracking-dll
