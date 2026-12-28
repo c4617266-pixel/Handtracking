@@ -49,8 +49,8 @@ jobs:
                 _ready = true;
               }
           """)
-          with open(base + "AssemblyInfo.cs", "a", encoding="utf-8") as f:
-              f.write("\n[assembly: MelonLoader.HarmonyDontPatchAll]\n")
+          with open(base + "SafeMode.cs", "w", encoding="utf-8") as f:
+              f.write("[assembly: MelonLoader.HarmonyDontPatchAll]\n")
       - name: Build
         shell: python
         run: |
