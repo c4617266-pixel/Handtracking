@@ -14,6 +14,7 @@ jobs:
         run: |
           cd projects/Bonelab/HandTracking
           for f in src/*.cs; do
+            sed -i -E 's/^(#(el)?if .*)\bPATCH5\b/\1(PATCH5 || PATCH6)/' "$f"
             sed -i -E 's/\bSLZ\./Il2CppSLZ./g; s/\bTMPro\b/Il2CppTMPro/g' "$f"
             sed -i '0,/^using /s//using Il2Cpp;\nusing /' "$f"
           done
