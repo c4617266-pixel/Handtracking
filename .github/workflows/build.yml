@@ -18,6 +18,39 @@ jobs:
             sed -i -E 's/\bSLZ\./Il2CppSLZ./g; s/\bTMPro\b/Il2CppTMPro/g' "$f"
             sed -i '0,/^using /s//using Il2Cpp;\nusing /' "$f"
           done
+      - name: Safe mode
+        shell: python
+        run: |
+          base = "projects/Bonelab/HandTracking/src/"
+          def edit(name, old, new):
+              text = open(base + name, encoding="utf-8-sig").read()
+              assert old in text, "not found in " + name
+              open(base + name, "w", encoding="utf-8").write(text.replace(old, new, 1))
+          edit("Mod.cs", "public class Mod : MelonMod {\n", """public class Mod : MelonMod {
+            [System.Runtime.InteropServices.DllImport("OVRPlugin")]
+            private static extern int ovrp_GetHandTrackingEnabled(ref int enabled);
+            private bool _ready;
+            private long _nextCheck;
+          """)
+          edit("Mod.cs", "MarrowGame.xr == null)\n      return;\n", """MarrowGame.xr == null)
+                return;
+
+              if (!_ready) {
+                if (System.Environment.TickCount64 < _nextCheck)
+                  return;
+                if (_nextCheck == 0)
+                  LoggerInstance.Msg("Safe mode: waiting for hand tracking");
+                _nextCheck = System.Environment.TickCount64 + 2000;
+                int enabled = 0;
+                if (ovrp_GetHandTrackingEnabled(ref enabled) != 0 || enabled == 0)
+                  return;
+                LoggerInstance.Msg("Hand tracking available, starting up");
+                HarmonyInstance.PatchAll(typeof(Mod).Assembly);
+                _ready = true;
+              }
+          """)
+          with open(base + "AssemblyInfo.cs", "a", encoding="utf-8") as f:
+              f.write("\n[assembly: MelonLoader.HarmonyDontPatchAll]\n")
       - name: Build
         shell: python
         run: |
